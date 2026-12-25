@@ -1,0 +1,6 @@
+{
+  "name": "Atmanirbhar Shopping Mart",
+  "description": "Local Indian supermarket and grocery storefront with same-day delivery and direct WhatsApp ordering — Har Zile Ka Apna Store.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
