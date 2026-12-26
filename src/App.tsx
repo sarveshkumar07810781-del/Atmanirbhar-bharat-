@@ -7,6 +7,7 @@ import {
   MapPin,
   MessageCircle,
   Minus,
+  Pencil,
   Phone,
   Plus,
   Search,
@@ -48,6 +49,40 @@ const FREE_DELIVERY_THRESHOLD = 499;
 const DELIVERY_FEE = 30;
 const CART_STORAGE_KEY = 'atmanirbhar_mart_cart_v1';
 const DISTRICT_STORAGE_KEY = 'atmanirbhar_mart_district_v1';
+const CUSTOMER_PROFILE_STORAGE_KEY = 'atmanirbhar_mart_customer_profile_v1';
+
+interface CustomerProfile {
+  name: string;
+  phone: string;
+  email: string;
+  districtId: string;
+  address: string;
+  savedAt: string;
+}
+
+function readSavedProfile(): CustomerProfile | null {
+  try {
+    const raw = localStorage.getItem(CUSTOMER_PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const profile: CustomerProfile = {
+        name: typeof parsed.name === 'string' ? parsed.name : '',
+        phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+        email: typeof parsed.email === 'string' ? parsed.email : '',
+        districtId: typeof parsed.districtId === 'string' ? parsed.districtId : 'palwal',
+        address: typeof parsed.address === 'string' ? parsed.address : '',
+        savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+      };
+      if (profile.name.trim() || profile.phone.trim() || profile.address.trim()) {
+        return profile;
+      }
+    }
+  } catch {
+    // Ignore storage errors in private mode
+  }
+  return null;
+}
 
 interface DistrictStore {
   id: string;
@@ -394,10 +429,23 @@ export default function App() {
     return {};
   });
 
+  const [savedProfile, setSavedProfile] = useState<CustomerProfile | null>(() =>
+    readSavedProfile()
+  );
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
+  const [customerName, setCustomerName] = useState(() => readSavedProfile()?.name || '');
+  const [customerPhone, setCustomerPhone] = useState(() => readSavedProfile()?.phone || '');
+  const [customerEmail, setCustomerEmail] = useState(() => readSavedProfile()?.email || '');
+  const [deliveryAddress, setDeliveryAddress] = useState(
+    () => readSavedProfile()?.address || ''
+  );
+  const [draftName, setDraftName] = useState('');
+  const [draftPhone, setDraftPhone] = useState('');
+  const [draftEmail, setDraftEmail] = useState('');
+  const [draftDistrictId, setDraftDistrictId] = useState('palwal');
+  const [draftAddress, setDraftAddress] = useState('');
+  const [justSavedAddress, setJustSavedAddress] = useState(false);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('Cash on Delivery');
   const [showBillPreview, setShowBillPreview] = useState(false);
   const [copiedBill, setCopiedBill] = useState(false);
@@ -406,6 +454,16 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const desktopSearchRef = useRef<HTMLDivElement | null>(null);
   const mobileSearchRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (
+      savedProfile?.districtId &&
+      DISTRICT_STORES.some((d) => d.id === savedProfile.districtId)
+    ) {
+      setSelectedDistrictId(savedProfile.districtId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -441,8 +499,140 @@ export default function App() {
     }
   }, [selectedDistrictId]);
 
+  const persistCustomerProfile = (
+    data: {
+      name: string;
+      phone: string;
+      email: string;
+      districtId: string;
+      address: string;
+    },
+    silent = false
+  ) => {
+    const cleaned: CustomerProfile = {
+      name: data.name.trim(),
+      phone: data.phone.trim(),
+      email: data.email.trim(),
+      districtId: DISTRICT_STORES.some((d) => d.id === data.districtId)
+        ? data.districtId
+        : selectedDistrictId,
+      address: data.address.trim(),
+      savedAt: new Date().toISOString(),
+    };
+
+    if (!cleaned.name && !cleaned.phone && !cleaned.address && !cleaned.email) {
+      return;
+    }
+
+    try {
+      localStorage.setItem(CUSTOMER_PROFILE_STORAGE_KEY, JSON.stringify(cleaned));
+    } catch {
+      // Ignore storage errors
+    }
+
+    setSavedProfile(cleaned);
+    setCustomerName(cleaned.name);
+    setCustomerPhone(cleaned.phone);
+    setCustomerEmail(cleaned.email);
+    setDeliveryAddress(cleaned.address);
+    setSelectedDistrictId(cleaned.districtId);
+
+    setJustSavedAddress(true);
+    window.setTimeout(() => setJustSavedAddress(false), 2200);
+
+    if (!silent) {
+      showToast('Delivery details saved for faster checkout');
+    }
+  };
+
+  const handleSaveCheckoutAddress = () => {
+    if (
+      !customerName.trim() &&
+      !customerPhone.trim() &&
+      !customerEmail.trim() &&
+      !deliveryAddress.trim()
+    ) {
+      showToast('Please enter your name or delivery address first');
+      return;
+    }
+    persistCustomerProfile({
+      name: customerName,
+      phone: customerPhone,
+      email: customerEmail,
+      districtId: selectedDistrictId,
+      address: deliveryAddress,
+    });
+  };
+
+  const openLocationModal = () => {
+    setDraftName(customerName);
+    setDraftPhone(customerPhone);
+    setDraftEmail(customerEmail);
+    setDraftDistrictId(selectedDistrictId);
+    setDraftAddress(deliveryAddress);
+    setIsLocationModalOpen(true);
+  };
+
+  const handleModalSaveLocation = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSelectedDistrictId(draftDistrictId);
+    if (
+      !draftName.trim() &&
+      !draftPhone.trim() &&
+      !draftEmail.trim() &&
+      !draftAddress.trim()
+    ) {
+      const match = DISTRICT_STORES.find((d) => d.id === draftDistrictId);
+      setIsLocationModalOpen(false);
+      if (match) {
+        showToast(`Store switched to ${match.name}`);
+      }
+      return;
+    }
+    persistCustomerProfile({
+      name: draftName,
+      phone: draftPhone,
+      email: draftEmail,
+      districtId: draftDistrictId,
+      address: draftAddress,
+    });
+    setIsLocationModalOpen(false);
+  };
+
+  const handleClearSavedProfile = () => {
+    try {
+      localStorage.removeItem(CUSTOMER_PROFILE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setSavedProfile(null);
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerEmail('');
+    setDeliveryAddress('');
+    setDraftName('');
+    setDraftPhone('');
+    setDraftEmail('');
+    setDraftAddress('');
+    setIsLocationModalOpen(false);
+    showToast('Saved customer details cleared');
+  };
+
   const handleDistrictChange = (districtId: string) => {
     setSelectedDistrictId(districtId);
+    if (savedProfile) {
+      const updated: CustomerProfile = {
+        ...savedProfile,
+        districtId,
+        savedAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem(CUSTOMER_PROFILE_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors
+      }
+      setSavedProfile(updated);
+    }
     const match = DISTRICT_STORES.find((d) => d.id === districtId);
     if (match) {
       showToast(`Store switched to ${match.name}`);
@@ -451,16 +641,20 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isCartOpen) {
-        setIsCartOpen(false);
+      if (e.key === 'Escape') {
+        if (isLocationModalOpen) {
+          setIsLocationModalOpen(false);
+        } else if (isCartOpen) {
+          setIsCartOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isCartOpen]);
+  }, [isCartOpen, isLocationModalOpen]);
 
   useEffect(() => {
-    if (isCartOpen) {
+    if (isCartOpen || isLocationModalOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = '';
@@ -468,7 +662,7 @@ export default function App() {
     return () => {
       document.body.style.overflow = '';
     };
-  }, [isCartOpen]);
+  }, [isCartOpen, isLocationModalOpen]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -763,6 +957,9 @@ export default function App() {
     if (customerPhone.trim()) {
       lines.push(`Mobile: ${customerPhone.trim()}`);
     }
+    if (customerEmail.trim()) {
+      lines.push(`Email: ${customerEmail.trim()}`);
+    }
     lines.push(`Delivery Address: ${deliveryAddress.trim() || 'Will share on WhatsApp'}`);
     lines.push('');
     lines.push('Please confirm my order and estimated same-day delivery time. Thank you!');
@@ -778,6 +975,7 @@ export default function App() {
     paymentMode,
     customerName,
     customerPhone,
+    customerEmail,
     deliveryAddress,
   ]);
 
@@ -968,9 +1166,49 @@ export default function App() {
         </div>
       </header>
 
+      {/* Sleek Saved Location Strip Right Below Top Navbar */}
+      <div className="bg-[#EEF5F0] border-b border-[#D9E6DD]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0 text-xs text-[#1B3726]">
+            <MapPin className="w-3.5 h-3.5 text-[#047857] shrink-0" strokeWidth={2.2} />
+            {savedProfile && (savedProfile.name || savedProfile.address) ? (
+              <p className="truncate">
+                <span className="font-semibold text-[#065F46]">Delivering to:</span>{' '}
+                {savedProfile.name && (
+                  <span className="font-bold text-[#102218]">{savedProfile.name}</span>
+                )}
+                {savedProfile.name && savedProfile.address && (
+                  <span className="text-[#6B8073]"> — </span>
+                )}
+                {savedProfile.address && <span>{savedProfile.address}</span>}
+                <span className="text-[#4A6153]">, {selectedDistrict.name}</span>
+              </p>
+            ) : (
+              <p className="truncate">
+                <span className="font-semibold text-[#065F46]">Delivering from:</span>{' '}
+                <span className="font-bold text-[#102218]">{selectedDistrict.storeTitle}</span>
+                <span className="hidden sm:inline text-[#4D6155]">
+                  {' '}
+                  · Save your address once for instant repeat checkout
+                </span>
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={openLocationModal}
+            className="text-[11px] sm:text-xs font-bold text-[#047857] hover:text-[#065F46] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Pencil className="w-3 h-3" strokeWidth={2.4} />
+            <span>{savedProfile ? 'Change Location' : 'Set Location'}</span>
+          </button>
+        </div>
+      </div>
+
       <main id="top" className="flex-1">
         {/* Hero Banner Section */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8">
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7">
           <div className="bg-white rounded-2xl border border-[#E2E8E3] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
             {/* Hero Copy */}
             <div className="lg:col-span-6 p-6 sm:p-10 lg:p-12 flex flex-col justify-center">
@@ -1890,9 +2128,28 @@ export default function App() {
 
                 {/* Delivery Address & Contact Details */}
                 <div className="space-y-3">
-                  <h3 className="font-display font-bold text-[13px] text-[#102218]">
-                    Delivery Details
-                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display font-bold text-[13px] text-[#102218]">
+                      Delivery Details
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={openLocationModal}
+                      className="text-[11px] font-bold text-[#047857] hover:underline flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Pencil className="w-3 h-3" strokeWidth={2.4} />
+                      <span>Change Location</span>
+                    </button>
+                  </div>
+
+                  {savedProfile && (
+                    <div className="px-3 py-2 rounded-lg bg-[#ECFDF5] border border-[#BBF7D0] text-[11px] text-[#065F46] flex items-center gap-1.5">
+                      <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} />
+                      <span className="truncate">
+                        Auto-filled from your saved profile ({selectedDistrict.name})
+                      </span>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -1900,11 +2157,12 @@ export default function App() {
                         htmlFor="customer-name"
                         className="block text-[11px] font-semibold text-[#4D6155] mb-1"
                       >
-                        Your Name
+                        Full Name
                       </label>
                       <input
                         id="customer-name"
                         type="text"
+                        autoComplete="name"
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         placeholder="e.g. Rajesh Verma"
@@ -1922,6 +2180,7 @@ export default function App() {
                       <input
                         id="customer-phone"
                         type="tel"
+                        autoComplete="tel"
                         value={customerPhone}
                         onChange={(e) => setCustomerPhone(e.target.value)}
                         placeholder="10-digit number"
@@ -1930,22 +2189,84 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="customer-email"
+                        className="block text-[11px] font-semibold text-[#4D6155] mb-1"
+                      >
+                        Email ID
+                      </label>
+                      <input
+                        id="customer-email"
+                        type="email"
+                        autoComplete="email"
+                        value={customerEmail}
+                        onChange={(e) => setCustomerEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full h-9 px-3 rounded-lg border border-[#D4DFD7] text-xs text-[#102218] placeholder:text-[#86978D] focus:outline-none focus:border-[#047857]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="checkout-district"
+                        className="block text-[11px] font-semibold text-[#4D6155] mb-1"
+                      >
+                        District
+                      </label>
+                      <select
+                        id="checkout-district"
+                        value={selectedDistrictId}
+                        onChange={(e) => handleDistrictChange(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-[#D4DFD7] bg-white text-xs font-semibold text-emerald-950 focus:outline-none focus:border-[#047857] cursor-pointer"
+                      >
+                        {DISTRICT_STORES.map((district) => (
+                          <option
+                            key={district.id}
+                            value={district.id}
+                            className="bg-white text-emerald-950"
+                            style={{ backgroundColor: '#ffffff', color: '#064e3b' }}
+                          >
+                            {district.name} ({district.pincode})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
                   <div>
                     <label
                       htmlFor="delivery-address"
                       className="block text-[11px] font-semibold text-[#4D6155] mb-1"
                     >
-                      Delivery Address
+                      Complete Delivery Address / Landmark
                     </label>
                     <textarea
                       id="delivery-address"
                       rows={2}
+                      autoComplete="street-address"
                       value={deliveryAddress}
                       onChange={(e) => setDeliveryAddress(e.target.value)}
-                      placeholder="House / Flat No., Mohalla / Colony, Landmark, Pincode"
+                      placeholder="House / Flat No., Mohalla / Colony, Nearby Landmark, Pincode"
                       className="w-full p-2.5 rounded-lg border border-[#D4DFD7] text-xs text-[#102218] placeholder:text-[#86978D] focus:outline-none focus:border-[#047857] resize-none"
                     />
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveCheckoutAddress}
+                    className="w-full h-9 rounded-lg border border-[#047857] bg-[#F2FBF7] hover:bg-[#E1F5EC] text-[#065F46] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {justSavedAddress ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" strokeWidth={2.6} />
+                        <span>Address Saved for Next Visit</span>
+                      </>
+                    ) : (
+                      <span>Save Address</span>
+                    )}
+                  </button>
 
                   <div>
                     <span className="block text-[11px] font-semibold text-[#4D6155] mb-1.5">
@@ -1993,6 +2314,18 @@ export default function App() {
                   href={whatsappCheckoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => {
+                    persistCustomerProfile(
+                      {
+                        name: customerName,
+                        phone: customerPhone,
+                        email: customerEmail,
+                        districtId: selectedDistrictId,
+                        address: deliveryAddress,
+                      },
+                      true
+                    );
+                  }}
                   className="w-full h-12 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-[0_6px_18px_-6px_rgba(22,163,74,0.5)]"
                 >
                   <MessageCircle className="w-5 h-5" strokeWidth={2.2} />
@@ -2021,6 +2354,182 @@ export default function App() {
           )}
         </aside>
       </div>
+
+      {/* One-Click "Change Location" Customer Profile Modal */}
+      {isLocationModalOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Update saved delivery profile and location"
+        >
+          <div
+            className="absolute inset-0 bg-[#0A1810]/60 backdrop-blur-[2px]"
+            onClick={() => setIsLocationModalOpen(false)}
+          />
+          <div className="relative w-full max-w-md bg-white rounded-2xl border border-[#DCE4DE] shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E2E8E3] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-[#ECFDF5] text-[#047857] flex items-center justify-center shrink-0">
+                  <MapPin className="w-4 h-4" strokeWidth={2.2} />
+                </div>
+                <div>
+                  <h2 className="font-display font-extrabold text-base text-[#102218]">
+                    Delivery Location &amp; Profile
+                  </h2>
+                  <p className="text-[11px] text-[#5A6E62]">
+                    Saved securely on this device for repeat orders
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLocationModalOpen(false)}
+                aria-label="Close location modal"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#4A5E52] hover:bg-[#F1F5F2] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleModalSaveLocation} className="p-5 space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="modal-name"
+                    className="block text-[11px] font-semibold text-[#4D6155] mb-1"
+                  >
+                    Full Name
+                  </label>
+                  <input
+                    id="modal-name"
+                    type="text"
+                    autoComplete="name"
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    placeholder="e.g. Rajesh Verma"
+                    className="w-full h-10 px-3 rounded-lg border border-[#D4DFD7] text-xs text-[#102218] placeholder:text-[#86978D] focus:outline-none focus:border-[#047857]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="modal-phone"
+                    className="block text-[11px] font-semibold text-[#4D6155] mb-1"
+                  >
+                    Mobile Number
+                  </label>
+                  <input
+                    id="modal-phone"
+                    type="tel"
+                    autoComplete="tel"
+                    value={draftPhone}
+                    onChange={(e) => setDraftPhone(e.target.value)}
+                    placeholder="10-digit number"
+                    className="w-full h-10 px-3 rounded-lg border border-[#D4DFD7] text-xs text-[#102218] placeholder:text-[#86978D] focus:outline-none focus:border-[#047857] tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="modal-email"
+                    className="block text-[11px] font-semibold text-[#4D6155] mb-1"
+                  >
+                    Email ID
+                  </label>
+                  <input
+                    id="modal-email"
+                    type="email"
+                    autoComplete="email"
+                    value={draftEmail}
+                    onChange={(e) => setDraftEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full h-10 px-3 rounded-lg border border-[#D4DFD7] text-xs text-[#102218] placeholder:text-[#86978D] focus:outline-none focus:border-[#047857]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="modal-district"
+                    className="block text-[11px] font-semibold text-[#4D6155] mb-1"
+                  >
+                    District
+                  </label>
+                  <select
+                    id="modal-district"
+                    value={draftDistrictId}
+                    onChange={(e) => setDraftDistrictId(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-lg border border-[#D4DFD7] bg-white text-xs font-semibold text-emerald-950 focus:outline-none focus:border-[#047857] cursor-pointer"
+                  >
+                    {DISTRICT_STORES.map((district) => (
+                      <option
+                        key={district.id}
+                        value={district.id}
+                        className="bg-white text-emerald-950"
+                        style={{ backgroundColor: '#ffffff', color: '#064e3b' }}
+                      >
+                        {district.name} ({district.pincode})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="modal-address"
+                  className="block text-[11px] font-semibold text-[#4D6155] mb-1"
+                >
+                  Complete Delivery Address / Landmark
+                </label>
+                <textarea
+                  id="modal-address"
+                  rows={3}
+                  autoComplete="street-address"
+                  value={draftAddress}
+                  onChange={(e) => setDraftAddress(e.target.value)}
+                  placeholder="House / Flat No., Mohalla / Colony, Nearby Landmark, Pincode"
+                  className="w-full p-2.5 rounded-lg border border-[#D4DFD7] text-xs text-[#102218] placeholder:text-[#86978D] focus:outline-none focus:border-[#047857] resize-none"
+                />
+              </div>
+
+              <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
+                <button
+                  type="submit"
+                  className="flex-1 h-11 px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white font-display font-bold text-sm transition-colors cursor-pointer"
+                >
+                  Save Details
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsLocationModalOpen(false)}
+                  className="h-11 px-4 rounded-xl border border-[#D4DFD7] hover:bg-[#F4F7F4] text-[#294032] font-semibold text-sm transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {savedProfile && (
+                <div className="pt-2 border-t border-[#EDF1EE] flex items-center justify-between">
+                  <span className="text-[11px] text-[#65776C]">
+                    Need to remove your saved details?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleClearSavedProfile}
+                    className="text-[11px] font-bold text-red-700 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Clear Saved Data</span>
+                  </button>
+                </div>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
